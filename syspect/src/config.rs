@@ -1,0 +1,109 @@
+use std::{fs, time::Duration};
+
+use serde::{de::Deserializer, Deserialize};
+
+use crate::Error;
+
+#[derive(Debug, Deserialize)]
+pub struct Config {
+    /// The host:port address to serve metrcis on.
+    pub metrics_addr: String,
+
+    /// Tracing specific config.
+    pub tracing: Tracing,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Tracing {
+    /// Enable debug output.
+    pub debug: bool,
+
+    /// The interval (seconds) at which bpf probes should be polled.
+    #[serde(deserialize_with = "deserialize_duration_seconds")]
+    pub interval: Duration,
+
+    /// List of enabled Kernel tracing events found in /sys/kernel/debug/tracing/events
+    pub events: Vec<String>,
+}
+
+impl Config {
+    pub fn from_file(path: &str) -> Result<Config, Error> {
+        let data = fs::read_to_string(path).map_err(Error::IO)?;
+        let config = Self::parse(data.as_str())?;
+        Ok(config)
+    }
+
+    fn parse(data: &str) -> Result<Config, Error> {
+        let config: Config = toml::from_str(data).map_err(|e| Error::Config(e.message().into()))?;
+
+        if config.tracing.debug {
+            println!("Debug output enabled");
+        }
+
+        // Check events have been registered.
+        // TODO: use a default list?
+        if config.tracing.events.is_empty() {
+            return Err(Error::Config("no tracing events specified".into()));
+        }
+
+        Ok(config)
+    }
+}
+
+fn deserialize_duration_seconds<'de, D>(deserializer: D) -> Result<Duration, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let secs = f64::deserialize(deserializer)?;
+    Ok(Duration::from_millis((secs * 1000.0) as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::Error;
+
+    use super::Config;
+
+    #[test]
+    fn test_parse_invalid_field_error() {
+        let toml_str = r#"
+            does_not_exist = true
+        "#;
+
+        let err = Config::parse(toml_str).unwrap_err();
+        assert!(matches!(err, Error::Config(_)));
+    }
+
+    #[test]
+    fn test_parse_empty_events_error() {
+        let toml_str = r#"
+            metrics_addr = "localhost:9090"
+
+            [tracing]
+            events = []
+        "#;
+
+        let err = Config::parse(toml_str).unwrap_err();
+        assert!(matches!(err, Error::Config(_)));
+    }
+
+    #[test]
+    fn test_parse_success() {
+        let toml_str = r#"
+            metrics_addr = "localhost:9090"
+
+            [tracing]
+            debug = true
+            interval = 10
+            events = ["raw_syscalls:sys_enter"]
+        "#;
+
+        let config = Config::parse(toml_str).unwrap();
+        assert_eq!(&config.metrics_addr, "localhost:9090");
+        assert!(&config.tracing.debug);
+        assert_eq!(config.tracing.interval, Duration::from_secs(10));
+        assert_eq!(&config.tracing.events, &["raw_syscalls:sys_enter"]);
+    }
+}

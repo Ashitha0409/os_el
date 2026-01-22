@@ -1,0 +1,11 @@
+[Unit]
+Type=simple
+Description=Linux eBPF Monitoring daemon.
+ConditionFileIsExecutable=/usr/bin/syspect
+
+[Service]
+ExecStart=/usr/bin/syspect start
+TimeoutSec=10
+
+[Install]
+WantedBy=multi-user.target
